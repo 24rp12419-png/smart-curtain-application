@@ -14,7 +14,11 @@ const DEFAULT_SETTINGS = {
 
 const temporaryDirectories = [];
 
-async function startTestServer({ commandAckTimeoutMs = 100 } = {}) {
+async function startTestServer({
+  commandAckTimeoutMs = 100,
+  deviceToken,
+  dashboardToken,
+} = {}) {
   const directory = await mkdtemp(path.join(os.tmpdir(), "irido-api-"));
   temporaryDirectories.push(directory);
   const settingsPath = path.join(directory, "settings.json");
@@ -23,6 +27,9 @@ async function startTestServer({ commandAckTimeoutMs = 100 } = {}) {
     settingsPath,
     onlineTimeoutMs: 100,
     commandAckTimeoutMs,
+    deviceToken: deviceToken || "",
+    dashboardToken: dashboardToken || "",
+    production: false,
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
@@ -39,6 +46,64 @@ afterEach(async () => {
       rm(directory, { recursive: true, force: true }),
     ),
   );
+});
+
+test("health is public while dashboard and device APIs require separate tokens", async () => {
+  const { server, baseUrl } = await startTestServer({
+    deviceToken: "device-test-token",
+    dashboardToken: "dashboard-test-token",
+  });
+  try {
+    const healthResponse = await fetch(`${baseUrl}/api/health`);
+    assert.equal(healthResponse.status, 200);
+
+    const deniedDashboard = await fetch(`${baseUrl}/api/status`);
+    assert.equal(deniedDashboard.status, 401);
+
+    const dashboardResponse = await fetch(`${baseUrl}/api/status`, {
+      headers: { Authorization: "Bearer dashboard-test-token" },
+    });
+    assert.equal(dashboardResponse.status, 200);
+
+    const deniedDevice = await fetch(`${baseUrl}/api/device/settings`, {
+      headers: { Authorization: "Bearer dashboard-test-token" },
+    });
+    assert.equal(deniedDevice.status, 401);
+
+    const deviceResponse = await fetch(`${baseUrl}/api/device/settings`, {
+      headers: { Authorization: "Bearer device-test-token" },
+    });
+    assert.equal(deviceResponse.status, 200);
+  } finally {
+    await new Promise((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
+  }
+});
+
+test("production server refuses to start without both API tokens", async () => {
+  await assert.rejects(
+    createApiServer({
+      settingsPath: path.join(os.tmpdir(), `irido-${Date.now()}.json`),
+      production: true,
+    }),
+    /DEVICE_TOKEN and DASHBOARD_TOKEN are required/,
+  );
+});
+
+test("a new deployment initializes and persists default settings", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "irido-api-"));
+  temporaryDirectories.push(directory);
+  const settingsPath = path.join(directory, "settings.json");
+
+  await createApiServer({ settingsPath, production: false });
+
+  assert.deepEqual(JSON.parse(await readFile(settingsPath, "utf8")), {
+    lightThresholdPercent: 50,
+    group1RunSeconds: 10,
+    group2RunSeconds: 10,
+    groupShiftDelaySeconds: 4,
+  });
 });
 
 test("settings load, validate, and persist", async () => {

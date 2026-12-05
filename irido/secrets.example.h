@@ -13,3 +13,5 @@
 #define WIFI_PASSWORD_4 ""
 
 #define SERVER_BASE_URL "http://YOUR_BACKEND_HOST:3001"
+#define DEVICE_AUTH_TOKEN ""
+#define SERVER_ROOT_CA_CERT ""

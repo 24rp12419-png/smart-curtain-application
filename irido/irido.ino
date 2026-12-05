@@ -3,7 +3,17 @@
 #include <ESP8266HTTPClient.h>
 #include <ESP8266WiFi.h>
 #include <WiFiClient.h>
+#include <WiFiClientSecureBearSSL.h>
+#include <time.h>
 #include "secrets.h"
+
+#ifndef DEVICE_AUTH_TOKEN
+#define DEVICE_AUTH_TOKEN ""
+#endif
+
+#ifndef SERVER_ROOT_CA_CERT
+#define SERVER_ROOT_CA_CERT ""
+#endif
 
 namespace {
 
@@ -653,18 +663,28 @@ bool jsonGetUnsigned(const String &json, const char *key, uint32_t minimum,
   return true;
 }
 
-bool postJson(const char *path, const String &payload) {
-  if (WiFi.status() != WL_CONNECTED) {
-    return false;
-  }
-  WiFiClient client;
-  HTTPClient http;
-  const String url = String(SERVER_BASE_URL) + path;
+template <typename Client>
+bool beginAuthorizedHttp(HTTPClient &http, Client &client,
+                         const String &url, const char *operation) {
   if (!http.begin(client, url)) {
-    lastDeviceError = "Unable to initialize HTTP request";
+    lastDeviceError = String("Unable to initialize ") + operation + " request";
     return false;
   }
   http.setTimeout(HTTP_TIMEOUT_MS);
+  if (DEVICE_AUTH_TOKEN[0] != '\0') {
+    http.addHeader(F("Authorization"),
+                   String(F("Bearer ")) + DEVICE_AUTH_TOKEN);
+  }
+  return true;
+}
+
+template <typename Client>
+bool postJsonWithClient(Client &client, const String &url,
+                        const String &payload) {
+  HTTPClient http;
+  if (!beginAuthorizedHttp(http, client, url, "HTTP")) {
+    return false;
+  }
   http.addHeader(F("Content-Type"), F("application/json"));
   const int responseCode = http.POST(payload);
   const String response = responseCode > 0 ? http.getString() : "";
@@ -679,6 +699,71 @@ bool postJson(const char *path, const String &payload) {
   (void)response;
   lastDeviceError = "";
   return true;
+}
+
+template <typename Client>
+int getJsonWithClient(Client &client, const String &url, String &body) {
+  HTTPClient http;
+  if (!beginAuthorizedHttp(http, client, url, "HTTP")) {
+    return 0;
+  }
+  const int responseCode = http.GET();
+  body = responseCode > 0 ? http.getString() : "";
+  http.end();
+  return responseCode;
+}
+
+bool serverClockReady() {
+  return time(nullptr) >= 1704067200;
+}
+
+bool postJson(const char *path, const String &payload) {
+  if (WiFi.status() != WL_CONNECTED) {
+    return false;
+  }
+  const String url = String(SERVER_BASE_URL) + path;
+  if (!url.startsWith(F("https://"))) {
+    WiFiClient client;
+    return postJsonWithClient(client, url, payload);
+  }
+  if (SERVER_ROOT_CA_CERT[0] == '\0') {
+    lastDeviceError = "HTTPS root certificate is not configured";
+    return false;
+  }
+  if (!serverClockReady()) {
+    lastDeviceError = "Waiting for network time synchronization";
+    return false;
+  }
+  BearSSL::X509List trustAnchor(SERVER_ROOT_CA_CERT);
+  BearSSL::WiFiClientSecure client;
+  client.setTrustAnchors(&trustAnchor);
+  client.setBufferSizes(512, 512);
+  client.setTimeout(HTTP_TIMEOUT_MS);
+  return postJsonWithClient(client, url, payload);
+}
+
+int getJson(const String &url, String &body) {
+  if (WiFi.status() != WL_CONNECTED) {
+    return 0;
+  }
+  if (!url.startsWith(F("https://"))) {
+    WiFiClient client;
+    return getJsonWithClient(client, url, body);
+  }
+  if (SERVER_ROOT_CA_CERT[0] == '\0') {
+    lastDeviceError = "HTTPS root certificate is not configured";
+    return 0;
+  }
+  if (!serverClockReady()) {
+    lastDeviceError = "Waiting for network time synchronization";
+    return 0;
+  }
+  BearSSL::X509List trustAnchor(SERVER_ROOT_CA_CERT);
+  BearSSL::WiFiClientSecure client;
+  client.setTrustAnchors(&trustAnchor);
+  client.setBufferSizes(512, 512);
+  client.setTimeout(HTTP_TIMEOUT_MS);
+  return getJsonWithClient(client, url, body);
 }
 
 String buildStatusJson(uint32_t now) {
@@ -809,17 +894,12 @@ void pollServerSettings(uint32_t now) {
     return;
   }
   lastSettingsPollAt = now;
-  WiFiClient client;
-  HTTPClient http;
   const String url = String(SERVER_BASE_URL) + "/api/device/settings";
-  if (!http.begin(client, url)) {
-    lastDeviceError = "Unable to initialize settings request";
+  String body;
+  const int responseCode = getJson(url, body);
+  if (responseCode == 0) {
     return;
   }
-  http.setTimeout(HTTP_TIMEOUT_MS);
-  const int responseCode = http.GET();
-  const String body = responseCode > 0 ? http.getString() : "";
-  http.end();
   if (responseCode != HTTP_CODE_OK) {
     lastDeviceError = responseCode > 0
                           ? String("Settings request failed with status ") + responseCode
@@ -877,17 +957,12 @@ void pollServerCommand(uint32_t now) {
     return;
   }
   lastCommandPollAt = now;
-  WiFiClient client;
-  HTTPClient http;
   const String url = String(SERVER_BASE_URL) + "/api/device/next-command";
-  if (!http.begin(client, url)) {
-    lastDeviceError = "Unable to initialize command request";
+  String body;
+  const int responseCode = getJson(url, body);
+  if (responseCode == 0) {
     return;
   }
-  http.setTimeout(HTTP_TIMEOUT_MS);
-  const int responseCode = http.GET();
-  const String body = responseCode > 0 ? http.getString() : "";
-  http.end();
   if (responseCode == HTTP_CODE_NO_CONTENT) {
     return;
   }
@@ -918,6 +993,12 @@ void sendTelemetry(uint32_t now) {
 }
 
 void serviceWifi(uint32_t now) {
+  static bool ntpConfigured = false;
+  if (WiFi.status() == WL_CONNECTED && !ntpConfigured) {
+    configTime(0, 0, "pool.ntp.org", "time.nist.gov");
+    ntpConfigured = true;
+  }
+
   static const char *ssids[] = {
       WIFI_SSID, WIFI_SSID_2, WIFI_SSID_3, WIFI_SSID_4};
   static const char *passwords[] = {

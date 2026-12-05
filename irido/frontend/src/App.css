@@ -185,6 +185,48 @@ input {
   align-items: start;
 }
 
+.dashboard-auth-container {
+  min-height: 100vh;
+  align-content: center;
+  justify-items: center;
+}
+
+.dashboard-auth-card {
+  width: min(440px, 100%);
+  padding: 24px;
+  grid-column: 1 / -1;
+}
+
+.dashboard-auth-card h1 {
+  margin: 0;
+  font-size: 24px;
+}
+
+.dashboard-auth-card p {
+  color: var(--text-secondary);
+}
+
+.dashboard-auth-form {
+  display: grid;
+  gap: 14px;
+  margin-top: 20px;
+}
+
+.dashboard-auth-form input {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-raised);
+  color: var(--text);
+}
+
+.dashboard-auth-error {
+  min-height: 1.25em;
+  color: #f87171;
+}
+
 .welcome {
   display: flex;
   min-width: 0;

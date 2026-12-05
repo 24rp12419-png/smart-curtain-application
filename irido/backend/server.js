@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { randomUUID } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import { readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,6 +20,15 @@ const SETTINGS_RULES = {
 const MAX_BODY_BYTES = 16 * 1024;
 const ONLINE_TIMEOUT_MS = 10_000;
 const COMMAND_ACK_TIMEOUT_MS = 5_000;
+const FRONTEND_DIRECTORY = path.resolve(directory, "../frontend/dist");
+const CONTENT_TYPES = {
+  ".css": "text/css; charset=utf-8",
+  ".html": "text/html; charset=utf-8",
+  ".ico": "image/x-icon",
+  ".js": "text/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+};
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -98,6 +107,74 @@ function sendJson(response, status, value) {
   response.end(JSON.stringify(value));
 }
 
+function hasBearerToken(request, expectedToken) {
+  const authorization = request.headers.authorization;
+  if (!expectedToken || typeof authorization !== "string") {
+    return false;
+  }
+
+  const prefix = "Bearer ";
+  if (!authorization.startsWith(prefix)) {
+    return false;
+  }
+
+  const supplied = Buffer.from(authorization.slice(prefix.length));
+  const expected = Buffer.from(expectedToken);
+  return (
+    supplied.length === expected.length &&
+    timingSafeEqual(supplied, expected)
+  );
+}
+
+async function serveFrontend(request, response, pathname) {
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return false;
+  }
+
+  let decodedPath;
+  try {
+    decodedPath = decodeURIComponent(pathname);
+  } catch {
+    sendJson(response, 400, { error: "Invalid URL path" });
+    return true;
+  }
+
+  const relativePath =
+    decodedPath === "/" ? "index.html" : decodedPath.replace(/^\/+/, "");
+  let filePath = path.resolve(FRONTEND_DIRECTORY, relativePath);
+  if (
+    filePath !== FRONTEND_DIRECTORY &&
+    !filePath.startsWith(`${FRONTEND_DIRECTORY}${path.sep}`)
+  ) {
+    sendJson(response, 400, { error: "Invalid URL path" });
+    return true;
+  }
+
+  let contents;
+  try {
+    contents = await readFile(filePath);
+  } catch (error) {
+    if (error.code !== "ENOENT" && error.code !== "EISDIR") {
+      throw error;
+    }
+    if (path.extname(decodedPath) || decodedPath.startsWith("/assets/")) {
+      sendJson(response, 404, { error: "Not found" });
+      return true;
+    }
+    filePath = path.join(FRONTEND_DIRECTORY, "index.html");
+    contents = await readFile(filePath);
+  }
+
+  response.writeHead(200, {
+    "Content-Type":
+      CONTENT_TYPES[path.extname(filePath)] || "application/octet-stream",
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+  });
+  response.end(request.method === "HEAD" ? undefined : contents);
+  return true;
+}
+
 function offlineStatus(settings) {
   return {
     online: false,
@@ -163,22 +240,52 @@ function buildStatus(telemetry, receivedAt, settings, lastAcknowledgement) {
 }
 
 export async function createApiServer({
-  settingsPath = path.join(directory, "settings.json"),
+  settingsPath =
+    process.env.SETTINGS_PATH || path.join(directory, "settings.json"),
   onlineTimeoutMs = ONLINE_TIMEOUT_MS,
   commandAckTimeoutMs = COMMAND_ACK_TIMEOUT_MS,
+  deviceToken = process.env.DEVICE_TOKEN || "",
+  dashboardToken = process.env.DASHBOARD_TOKEN || "",
+  production = process.env.NODE_ENV === "production",
 } = {}) {
+  if (Boolean(deviceToken) !== Boolean(dashboardToken)) {
+    throw new Error("DEVICE_TOKEN and DASHBOARD_TOKEN must both be configured");
+  }
+  if (production && (!deviceToken || !dashboardToken)) {
+    throw new Error(
+      "DEVICE_TOKEN and DASHBOARD_TOKEN are required in production",
+    );
+  }
+  if (deviceToken && deviceToken === dashboardToken) {
+    throw new Error("DEVICE_TOKEN and DASHBOARD_TOKEN must be different");
+  }
+
   let settings;
   try {
     settings = validateSettings(
       JSON.parse(await readFile(settingsPath, "utf8")),
     );
   } catch (error) {
-    if (error instanceof HttpError) {
+    if (error.code === "ENOENT") {
+      settings = { ...DEFAULT_SETTINGS };
+      try {
+        await writeFile(
+          settingsPath,
+          `${JSON.stringify(settings, null, 2)}\n`,
+          "utf8",
+        );
+      } catch (writeError) {
+        throw new Error(`Unable to initialize settings at ${settingsPath}`, {
+          cause: writeError,
+        });
+      }
+    } else if (error instanceof HttpError) {
       throw new Error(`Invalid settings in ${settingsPath}: ${error.message}`);
+    } else {
+      throw new Error(`Unable to load settings from ${settingsPath}`, {
+        cause: error,
+      });
     }
-    throw new Error(`Unable to load settings from ${settingsPath}`, {
-      cause: error,
-    });
   }
 
   const state = {
@@ -231,6 +338,22 @@ export async function createApiServer({
   return createServer(async (request, response) => {
     const pathname = new URL(request.url, "http://localhost").pathname;
     try {
+      if (request.method === "GET" && pathname === "/api/health") {
+        return sendJson(response, 200, { ok: true });
+      }
+
+      if (pathname.startsWith("/api/device/")) {
+        if (deviceToken && !hasBearerToken(request, deviceToken)) {
+          return sendJson(response, 401, { error: "Unauthorized" });
+        }
+      } else if (pathname.startsWith("/api/")) {
+        if (dashboardToken && !hasBearerToken(request, dashboardToken)) {
+          return sendJson(response, 401, { error: "Unauthorized" });
+        }
+      } else if (await serveFrontend(request, response, pathname)) {
+        return;
+      }
+
       if (request.method === "GET" && pathname === "/api/status") {
         return sendJson(response, 200, getStatus());
       }
@@ -354,7 +477,7 @@ if (isDirectRun) {
   }
   const server = await createApiServer();
   server.listen(port, host, () => {
-    console.log(`Irido API listening on http://${host}:${port}`);
+    console.log(`Irido server listening on port ${port}`);
   });
   server.on("error", (error) => {
     console.error("Irido API server error:", error);

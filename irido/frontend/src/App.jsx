@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import "./App.css";
 
 const API = import.meta.env.VITE_API_URL || "/api";
+const DASHBOARD_TOKEN_STORAGE_KEY = "irido.dashboardToken";
 const RWANDA_TIME_FORMATTER = new Intl.DateTimeFormat("en-GB", {
   timeZone: "Africa/Kigali",
   hour: "2-digit",
@@ -85,6 +86,9 @@ function App() {
     lastCommand: "None",
   });
   const commandInProgress = useRef(false);
+  const dashboardToken = useRef(
+    sessionStorage.getItem(DASHBOARD_TOKEN_STORAGE_KEY) || "",
+  );
   const relayCountdown = useRef({
     seconds: null,
     group: "NONE",
@@ -100,6 +104,23 @@ function App() {
   const [settingsMessage, setSettingsMessage] = useState("");
   const [isDark, setIsDark] = useState(true);
   const [referenceTab, setReferenceTab] = useState("auto");
+  const [loginRequired, setLoginRequired] = useState(false);
+  const [loginToken, setLoginToken] = useState("");
+  const [loginError, setLoginError] = useState("");
+
+  function dashboardFetch(url, options = {}) {
+    const headers = new Headers(options.headers || {});
+    if (dashboardToken.current) {
+      headers.set("Authorization", `Bearer ${dashboardToken.current}`);
+    }
+    return fetch(url, { ...options, headers });
+  }
+
+  function requireDashboardLogin() {
+    dashboardToken.current = "";
+    sessionStorage.removeItem(DASHBOARD_TOKEN_STORAGE_KEY);
+    setLoginRequired(true);
+  }
 
   function addBrightnessPoint(value) {
     if (!Number.isFinite(value)) return;
@@ -114,7 +135,11 @@ function App() {
 
   async function getStatus() {
     try {
-      const response = await fetch(`${API}/status`);
+      const response = await dashboardFetch(`${API}/status`);
+      if (response.status === 401) {
+        requireDashboardLogin();
+        return;
+      }
       if (!response.ok) throw new Error("Could not get status");
 
       const data = await response.json();
@@ -172,7 +197,11 @@ function App() {
 
   async function getSettings() {
     try {
-      const response = await fetch(`${API}/settings`);
+      const response = await dashboardFetch(`${API}/settings`);
+      if (response.status === 401) {
+        requireDashboardLogin();
+        return;
+      }
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not load settings");
 
@@ -180,6 +209,40 @@ function App() {
       setSettingsLoaded(true);
     } catch (error) {
       setSettingsMessage(error.message);
+    }
+  }
+
+  async function signIn(event) {
+    event.preventDefault();
+    setLoginError("");
+    const candidate = loginToken.trim();
+    if (!candidate) {
+      setLoginError("Enter the dashboard token.");
+      return;
+    }
+
+    try {
+      const response = await fetch(`${API}/status`, {
+        headers: { Authorization: `Bearer ${candidate}` },
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error || "Dashboard token was rejected.");
+      }
+
+      dashboardToken.current = candidate;
+      sessionStorage.setItem(DASHBOARD_TOKEN_STORAGE_KEY, candidate);
+      setLoginToken("");
+      setStatus(data);
+      setLoginRequired(false);
+      setMessage(
+        data.online
+          ? "ESP8266 connected; live status received"
+          : "Backend connected; waiting for ESP8266 telemetry",
+      );
+      await getSettings();
+    } catch (error) {
+      setLoginError(error.message);
     }
   }
 
@@ -195,12 +258,15 @@ function App() {
         group2RunSeconds: Number(settings.group2RunSeconds),
         groupShiftDelaySeconds: Number(settings.groupShiftDelaySeconds),
       };
-      const response = await fetch(`${API}/settings`, {
+      const response = await dashboardFetch(`${API}/settings`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(values),
       });
       const result = await response.json();
+      if (response.status === 401) {
+        requireDashboardLogin();
+      }
       if (!response.ok) throw new Error(result.error || "Could not save settings");
 
       setSettings(result);
@@ -246,13 +312,16 @@ function App() {
     );
 
     try {
-      const response = await fetch(`${API}/command`, {
+      const response = await dashboardFetch(`${API}/command`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ command }),
       });
 
       const result = await response.json();
+      if (response.status === 401) {
+        requireDashboardLogin();
+      }
 
       if (!response.ok) {
         throw new Error(result.error || "Command failed");
@@ -273,6 +342,10 @@ function App() {
   }
 
   useEffect(() => {
+    if (loginRequired) {
+      return undefined;
+    }
+
     getStatus();
     getSettings();
 
@@ -282,7 +355,7 @@ function App() {
       clearInterval(timer);
       clearInterval(countdownTimer);
     };
-  }, []);
+  }, [loginRequired]);
 
   const additionalData = Object.entries(status).filter(
     ([key]) => !STANDARD_FIELDS.has(key),
@@ -366,6 +439,37 @@ function App() {
   const latestY =
     chartPadding.top +
     (1 - (latestReading - minValue) / (maxValue - minValue)) * plotHeight;
+
+  if (loginRequired) {
+    return (
+      <div className={`app ${isDark ? "dark-theme" : "light-theme"}`}>
+        <main className="container dashboard-auth-container">
+          <section className="card dashboard-auth-card">
+            <h1>Dashboard sign in</h1>
+            <p>Enter the dashboard token configured for this service.</p>
+            <form className="dashboard-auth-form" onSubmit={signIn}>
+              <label className="setting-field">
+                <span>Dashboard token</span>
+                <input
+                  type="password"
+                  autoComplete="current-password"
+                  value={loginToken}
+                  onChange={(event) => setLoginToken(event.target.value)}
+                  required
+                />
+              </label>
+              <button className="settings-save" type="submit">
+                Sign in
+              </button>
+              <span className="dashboard-auth-error" role="alert">
+                {loginError}
+              </span>
+            </form>
+          </section>
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className={`app ${isDark ? "dark-theme" : "light-theme"}`}>

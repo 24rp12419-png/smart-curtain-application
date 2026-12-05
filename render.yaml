@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: irido-smart-curtain
+    runtime: node
+    plan: free
+    buildCommand: npm --prefix irido/frontend ci && npm --prefix irido/frontend run build
+    startCommand: npm --prefix irido/backend start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: SETTINGS_PATH
+        value: /tmp/irido-settings.json
+      - key: DEVICE_TOKEN
+        generateValue: true
+      - key: DASHBOARD_TOKEN
+        generateValue: true
