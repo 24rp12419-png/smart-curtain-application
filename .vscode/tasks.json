@@ -1,0 +1,49 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "Run Irido frontend",
+			"type": "shell",
+			"command": "npm.cmd",
+			"args": [
+				"--prefix",
+				".\\irido\\frontend",
+				"run",
+				"dev",
+				"--",
+				"--host",
+				"0.0.0.0"
+			],
+			"isBackground": true,
+			"runOptions": {
+				"instanceLimit": 1
+			},
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "Run Irido backend",
+			"type": "shell",
+			"command": "node",
+			"args": [
+				".\\irido\\backend\\server.js"
+			],
+			"isBackground": true,
+			"runOptions": {
+				"instanceLimit": 1
+			},
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "Run Irido",
+			"dependsOn": [
+				"Run Irido backend",
+				"Run Irido frontend"
+			],
+			"dependsOrder": "parallel",
+			"problemMatcher": [],
+			"group": "build"
+		}
+	]
+}

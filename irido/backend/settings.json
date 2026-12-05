@@ -1,0 +1,6 @@
+{
+  "lightThresholdPercent": 74,
+  "group1RunSeconds": 5,
+  "group2RunSeconds": 5,
+  "groupShiftDelaySeconds": 3
+}
