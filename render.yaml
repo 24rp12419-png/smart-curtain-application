@@ -3,7 +3,7 @@ services:
     name: irido-smart-curtain
     runtime: node
     plan: free
-    buildCommand: npm --prefix irido/frontend ci && npm --prefix irido/frontend run build
+    buildCommand: npm --prefix irido/frontend ci --include=dev && npm --prefix irido/frontend run build
     startCommand: npm --prefix irido/backend start
     healthCheckPath: /api/health
     envVars:
