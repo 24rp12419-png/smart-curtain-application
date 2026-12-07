@@ -11,7 +11,7 @@ The existing React dashboard uses the same three core routes:
 - `PUT /api/settings`
 - `POST /api/command`
 
-**The React dashboard now includes a recovery prompt. It displays
+The React dashboard now includes a recovery prompt. It displays
 `recoveryRequired` / `previousActivity` and sends one of
 `RECOVER_OPEN`, `RECOVER_CLOSE`, or `STOP`. START and DEPEND are disabled while
 recovery is pending. The dashboard build and hardware behavior still require testing.
@@ -73,7 +73,7 @@ Use a smaller static dashboard build or an ESP32 host instead.
 - When the timed movement finishes, it saves the completed direction.
 - If power disappears during movement, the next boot changes that record to
   INTERRUPTED and leaves both relay groups OFF.
-- The dashboard must then ask the user to choose OPEN, CLOSE, or STOP.
+- The dashboard displays the recovery prompt and asks the user to choose OPEN, CLOSE, or STOP.
 - No limit switches are used. The controller cannot know the true physical
   curtain position after an interruption; any time-based position is only an
   estimate.
