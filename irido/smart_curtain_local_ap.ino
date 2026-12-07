@@ -192,7 +192,8 @@ void handleCommand() {
     sendJson(409, "{\"error\":\"Previous movement was interrupted. Choose OPEN, CLOSE, or STOP first.\"}"); return;
   }
   if (command == "START") {
-    autoEnabled = true; manualMode = false; manualStep = 0; lastAutoAction = 0; lowLightStartedAt = 0; lastCommand = "START";
+    if (!autoEnabled) { lastAutoAction = 0; lowLightStartedAt = 0; }
+    autoEnabled = true; manualMode = false; manualStep = 0; lastCommand = "START";
     sendJson(200, String("{\"message\":\"Automatic control enabled\",\"state\":") + stateJson() + "}"); return;
   }
   if (command == "DEPEND") {
@@ -267,7 +268,8 @@ void servicePhysicalButtons() {
   }
   if (a == LOW && previousAutoButton == HIGH && millis() - debounceAutoAt > 40) {
     debounceAutoAt = millis(); autoEnabled = !autoEnabled; manualMode = false;
-    if (!autoEnabled) { stopMotor(); manualStep = 0; lastAutoAction = 0; lowLightStartedAt = 0; }
+    manualStep = 0; lastAutoAction = 0; lowLightStartedAt = 0;
+    if (!autoEnabled) stopMotor();
   }
   if (d == LOW && previousDependButton == HIGH && millis() - debounceDependAt > 40) {
     debounceDependAt = millis();
