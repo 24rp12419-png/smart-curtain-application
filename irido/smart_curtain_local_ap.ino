@@ -32,6 +32,8 @@ uint32_t motorStartedAt = 0;
 uint32_t motorDuration = 0;
 uint8_t activeGroup = 0; // 0 stopped, 1 close, 2 open
 uint32_t lastSensorAt = 0;
+uint32_t lowLightStartedAt = 0;
+uint8_t lastAutoAction = 0; // 0 none, 1 close already triggered, 2 open already triggered
 uint16_t ldrRaw = 0;
 uint8_t brightness = 0;
 bool sensorFault = false;
@@ -54,9 +56,14 @@ void allRelaysOff() {
 void startGroup(uint8_t group, uint32_t durationMs) {
   if (recovery.needsDecision() || sensorFault || durationMs == 0) return;
   allRelaysOff();
-  if (group == 1) recovery.startClose(durationMs);
-  else if (group == 2) recovery.startOpen(durationMs);
+  bool recorded = false;
+  if (group == 1) recorded = recovery.startClose(durationMs);
+  else if (group == 2) recorded = recovery.startOpen(durationMs);
   else return;
+  if (!recorded) {
+    lastError = "Could not save operation to EEPROM; motor kept OFF";
+    return;
+  }
   // EEPROM commit above must finish before motor power is applied.
   const uint8_t* pins = group == 1 ? CLOSE_PINS : OPEN_PINS;
   for (uint8_t pin : pins) digitalWrite(pin, RELAY_ON);
@@ -171,7 +178,7 @@ void handleCommand() {
     }
   }
   if (command == "STOP") {
-    stopMotor(true); autoEnabled = false; manualMode = false;
+    stopMotor(true); autoEnabled = false; manualMode = false; lastAutoAction = 0; lowLightStartedAt = 0;
     sendJson(200, String("{\"message\":\"Motor stopped\",\"state\":") + stateJson() + "}"); return;
   }
   if (recovery.needsDecision()) {
@@ -184,7 +191,7 @@ void handleCommand() {
     sendJson(409, "{\"error\":\"Previous movement was interrupted. Choose OPEN, CLOSE, or STOP first.\"}"); return;
   }
   if (command == "START") {
-    autoEnabled = true; manualMode = false; lastCommand = "START";
+    autoEnabled = true; manualMode = false; lastAutoAction = 0; lowLightStartedAt = 0; lastCommand = "START";
     sendJson(200, String("{\"message\":\"Automatic control enabled\",\"state\":") + stateJson() + "}"); return;
   }
   if (command == "DEPEND") {
@@ -248,7 +255,7 @@ void servicePhysicalButtons() {
   }
   if (a == LOW && previousAutoButton == HIGH && millis() - debounceAutoAt > 40) {
     debounceAutoAt = millis(); autoEnabled = !autoEnabled; manualMode = false;
-    if (!autoEnabled) stopMotor();
+    if (!autoEnabled) { stopMotor(); lastAutoAction = 0; lowLightStartedAt = 0; }
   }
   if (d == LOW && previousDependButton == HIGH && millis() - debounceDependAt > 40) {
     debounceDependAt = millis();
@@ -259,9 +266,24 @@ void servicePhysicalButtons() {
 }
 
 void serviceAutomatic() {
-  if (!autoEnabled || recovery.needsDecision() || sensorFault || activeGroup) return;
-  if (brightness >= thresholdPercent) startGroup(1, closeMs);
-  else startGroup(2, openMs);
+  if (!autoEnabled || recovery.needsDecision() || sensorFault) return;
+
+  if (brightness >= thresholdPercent) {
+    lowLightStartedAt = 0;
+    if (lastAutoAction != 1 && activeGroup == 0) {
+      startGroup(1, closeMs);
+      if (activeGroup == 1) lastAutoAction = 1;
+    }
+    return;
+  }
+
+  // Confirm low light for the configured close travel time before opening.
+  if (lowLightStartedAt == 0) lowLightStartedAt = millis();
+  if (millis() - lowLightStartedAt < closeMs) return;
+  if (lastAutoAction != 2 && activeGroup == 0) {
+    startGroup(2, openMs);
+    if (activeGroup == 2) lastAutoAction = 2;
+  }
 }
 
 void setup() {
