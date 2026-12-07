@@ -271,8 +271,20 @@ void servicePhysicalButtons() {
   }
   if (d == LOW && previousDependButton == HIGH && millis() - debounceDependAt > 40) {
     debounceDependAt = millis();
-    if (!autoEnabled && !activeGroup) { manualMode = true; startGroup(1, closeMs); }
-    else if (activeGroup) stopMotor();
+    if (!autoEnabled) {
+      manualMode = true;
+      if (activeGroup) {
+        const uint8_t stoppedGroup = activeGroup;
+        stopMotor();
+        manualStep = stoppedGroup == 1 ? 2 : 0;
+      } else if (manualStep == 0) {
+        startGroup(1, closeMs);
+        if (activeGroup == 1) manualStep = 1;
+      } else if (manualStep == 2) {
+        startGroup(2, openMs);
+        if (activeGroup == 2) manualStep = 3;
+      }
+    }
   }
   previousAutoButton = a; previousDependButton = d;
 }
