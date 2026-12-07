@@ -47,11 +47,11 @@ class RecoveryManager {
   uint32_t plannedDurationMs() const { return record_.plannedDurationMs; }
   uint8_t lastCompletedGroup() const { return record_.lastCompletedGroup; }
 
-  void startClose(uint32_t durationMs) {
-    beginOperation(MOVING_CLOSE, durationMs);
+  bool startClose(uint32_t durationMs) {
+    return beginOperation(MOVING_CLOSE, durationMs);
   }
-  void startOpen(uint32_t durationMs) {
-    beginOperation(MOVING_OPEN, durationMs);
+  bool startOpen(uint32_t durationMs) {
+    return beginOperation(MOVING_OPEN, durationMs);
   }
   void completeClose() {
     record_.state = COMPLETED_CLOSE;
@@ -91,11 +91,11 @@ class RecoveryManager {
  private:
   Record record_{};
 
-  void beginOperation(uint8_t state, uint32_t durationMs) {
+  bool beginOperation(uint8_t state, uint32_t durationMs) {
     record_.state = state;
     record_.plannedDurationMs = durationMs;
     ++record_.operationNumber;
-    save(); // Persist intent BEFORE the motor output is energized.
+    return save(); // Persist intent BEFORE the motor output is energized.
   }
   uint32_t checksum(const Record& r) const {
     return r.magic ^ (static_cast<uint32_t>(r.version) << 24) ^
@@ -107,11 +107,11 @@ class RecoveryManager {
     return r.magic == MAGIC && r.version == 1 &&
            r.state <= COMPLETED_OPEN && r.checksum == checksum(r);
   }
-  void save() {
+  bool save() {
     record_.magic = MAGIC;
     record_.version = 1;
     record_.checksum = checksum(record_);
     EEPROM.put(EEPROM_OFFSET, record_);
-    EEPROM.commit();
+    return EEPROM.commit();
   }
 };
