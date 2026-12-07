@@ -38,6 +38,9 @@ uint8_t lastAutoAction = 0; // 0 none, 1 close already triggered, 2 open already
 uint16_t ldrRaw = 0;
 uint8_t brightness = 0;
 bool sensorFault = false;
+bool sensorValidated = false;
+uint8_t sensorSamples = 0;
+uint32_t sensorValidationStartedAt = 0;
 bool autoEnabled = false;
 bool manualMode = false;
 bool previousAutoButton = HIGH;
@@ -89,11 +92,11 @@ String stateJson() {
   s += "\"mode\":\""; s += recovery.needsDecision() ? "RECOVERY" : (autoEnabled ? "AUTO" : (manualMode ? "MANUAL" : "STOPPED")); s += "\",";
   s += "\"systemRunning\":"; s += autoEnabled ? "true" : "false"; s += ",";
   s += "\"sensorMonitoring\":true,";
-  s += "\"sensorOk\":"; s += sensorFault ? "false" : "true"; s += ",";
-  s += "\"sensorStatus\":\""; s += sensorFault ? "FAULT" : "OK"; s += "\",";
-  s += "\"sensorMessage\":\""; s += sensorFault ? "Check LDR wiring / A0 range" : "LDR reading available"; s += "\",";
+  s += "\"sensorOk\":"; s += (!sensorFault && sensorValidated) ? "true" : "false"; s += ",";
+  s += "\"sensorStatus\":\""; s += sensorFault ? "FAULT" : (sensorValidated ? "OK" : "VALIDATING"); s += "\",";
+  s += "\"sensorMessage\":\""; s += sensorFault ? "Check LDR wiring / A0 range" : (sensorValidated ? "LDR sensor validated" : "Validating LDR signal"); s += "\",";
   s += "\"sensorFault\":"; s += sensorFault ? "true" : "false"; s += ",";
-  s += "\"sensorValidated\":"; s += sensorFault ? "false" : "true"; s += ",";
+  s += "\"sensorValidated\":"; s += sensorValidated ? "true" : "false"; s += ",";
   s += "\"ldrRaw\":"; s += ldrRaw; s += ",";
   s += "\"brightness\":"; s += brightness; s += ",";
   s += "\"brightnessPercent\":"; s += brightness; s += ",";
@@ -247,6 +250,15 @@ void sampleSensor() {
   const bool wasFault = sensorFault;
   sensorFault = ldrRaw <= 5 || ldrRaw >= 1018;
   brightness = constrain(map((long)ldrRaw, 1023L, 0L, 0L, 100L), 0L, 100L);
+  if (sensorFault) {
+    sensorValidated = false;
+    sensorSamples = 0;
+    sensorValidationStartedAt = 0;
+  } else if (!sensorValidated) {
+    if (sensorSamples == 0) sensorValidationStartedAt = millis();
+    if (sensorSamples < 5) ++sensorSamples;
+    if (sensorSamples >= 5 && millis() - sensorValidationStartedAt >= 1000) sensorValidated = true;
+  }
   if (sensorFault && !wasFault && activeGroup != 0) {
     stopMotor();
     lastError = "LDR sensor fault: motor stopped and relays switched OFF";
@@ -297,7 +309,7 @@ void servicePhysicalButtons() {
 }
 
 void serviceAutomatic() {
-  if (!autoEnabled || recovery.needsDecision() || sensorFault) return;
+  if (!autoEnabled || recovery.needsDecision() || sensorFault || !sensorValidated) return;
 
   if (brightness >= thresholdPercent) {
     lowLightStartedAt = 0;
