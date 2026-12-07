@@ -62,6 +62,9 @@ const MANUAL_STAGES = [
 function App() {
   const [status, setStatus] = useState({
     online: false,
+    recoveryRequired: false,
+    previousActivity: "IDLE",
+    previousOperationNumber: 0,
     brightness: "--",
     brightnessPercent: null,
     ldrRaw: null,
@@ -285,6 +288,8 @@ function App() {
     if (
       commandInProgress.current ||
       !status.online ||
+      (status.recoveryRequired === true &&
+        !["RECOVER_OPEN", "RECOVER_CLOSE", "STOP"].includes(command)) ||
       (command === "DEPEND" && status.systemRunning === true)
     ) {
       return;
@@ -918,12 +923,45 @@ function App() {
           </form>
         </section>
 
+
+        {status.recoveryRequired === true && (
+          <section className="control-panel" role="alert">
+            <h2>Power-loss recovery required</h2>
+            <p>
+              The ESP8266 detected an unfinished movement after power was
+              restored. The relays are OFF. The curtain position is unknown
+              because this system does not use limit switches.
+            </p>
+            <p>
+              Previous activity: <strong>{status.previousActivity}</strong>
+              {" · "}Operation number: <strong>{status.previousOperationNumber}</strong>
+            </p>
+            <div className="buttons">
+              <button className="control-btn start" disabled={loading || !status.online}
+                onClick={() => sendCommand("RECOVER_OPEN")}>
+                <strong>OPEN</strong>
+                <small>Confirm and run the timed opening movement</small>
+              </button>
+              <button className="control-btn stop" disabled={loading || !status.online}
+                onClick={() => sendCommand("RECOVER_CLOSE")}>
+                <strong>CLOSE</strong>
+                <small>Confirm and run the timed closing movement</small>
+              </button>
+              <button className="control-btn" disabled={loading || !status.online}
+                onClick={() => sendCommand("STOP")}>
+                <strong>STOP / KEEP OFF</strong>
+                <small>Clear recovery and leave both relay groups OFF</small>
+              </button>
+            </div>
+          </section>
+        )}
+
         <section className="control-panel">
           <h2>Device Control</h2>
           <div className="buttons">
             <button
               className={`control-btn ${status.systemRunning ? "stop" : "start"}`}
-              disabled={loading || !status.online}
+              disabled={loading || !status.online || status.recoveryRequired === true}
               aria-label={
                 status.systemRunning
                   ? "Stop automatic control"
@@ -942,7 +980,7 @@ function App() {
             </button>
             <button
               className={`control-btn manual-step-${step}`}
-              disabled={loading || !status.online || autoRunning}
+              disabled={loading || !status.online || autoRunning || status.recoveryRequired === true}
               aria-label={`Manual relays: ${stage.label}. ${stage.next}`}
               onClick={() => sendCommand("DEPEND")}
             >
