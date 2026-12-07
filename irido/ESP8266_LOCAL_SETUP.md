@@ -11,11 +11,10 @@ The existing React dashboard uses the same three core routes:
 - `PUT /api/settings`
 - `POST /api/command`
 
-**The current dashboard UI still needs a recovery prompt** that displays
+**The React dashboard now includes a recovery prompt. It displays
 `recoveryRequired` / `previousActivity` and sends one of
-`RECOVER_OPEN`, `RECOVER_CLOSE`, or `STOP`. The existing START and DEPEND
-buttons alone do not provide that decision. Do not treat this firmware as
-finished for normal use until that dashboard change is added and tested.
+`RECOVER_OPEN`, `RECOVER_CLOSE`, or `STOP`. START and DEPEND are disabled while
+recovery is pending. The dashboard build and hardware behavior still require testing.
 
 ## Wi-Fi
 
@@ -59,6 +58,12 @@ must be checked before assuming the whole dashboard fits. If LittleFS reports
 insufficient space, do not erase firmware or change the partition blindly.
 Use a smaller static dashboard build or an ESP32 host instead.
 
+## Automatic and manual operation
+
+- AUTO triggers one close action when brightness crosses to the bright state.
+- When brightness is below the threshold continuously for the configured close time, AUTO triggers one open action. It does not repeatedly restart the same action while the sensor remains in the same light state.
+- DEPEND alternates between timed CLOSE and timed OPEN. Pressing while moving stops the current action and makes the opposite direction the next step.
+
 ## Recovery behavior
 
 - The recovery record is stored in EEPROM bytes 96 onward, separate from the
@@ -75,7 +80,7 @@ Use a smaller static dashboard build or an ESP32 host instead.
 
 ## Safety / validation still required
 
-This is an integration draft, not a verified final motor controller. In
+This is an integration draft, not a verified final motor controller. No Arduino compilation or React production build has been run in this environment. In
 particular, test with the motor disconnected first. Confirm relay polarity,
 pin mapping, boot behavior, API JSON, browser asset paths, flash partition,
 and duplicate command handling. The current sketch is a basic local API
