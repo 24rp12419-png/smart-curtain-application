@@ -76,7 +76,7 @@ void startGroup(uint8_t group, uint32_t durationMs) {
 
 void stopMotor(bool markInterruptedAsAcknowledged = false) {
   allRelaysOff();
-  if (markInterruptedAsAcknowledged) recovery.acknowledgeInterrupted();
+  if (markInterruptedAsAcknowledged && recovery.needsDecision()) recovery.acknowledgeInterrupted();
   else recovery.stop();
   lastCommand = "STOP";
 }
@@ -244,8 +244,13 @@ void sampleSensor() {
   if (millis() - lastSensorAt < 200) return;
   lastSensorAt = millis();
   ldrRaw = analogRead(LDR_PIN);
+  const bool wasFault = sensorFault;
   sensorFault = ldrRaw <= 5 || ldrRaw >= 1018;
   brightness = constrain(map((long)ldrRaw, 1023L, 0L, 0L, 100L), 0L, 100L);
+  if (sensorFault && !wasFault && activeGroup != 0) {
+    stopMotor();
+    lastError = "LDR sensor fault: motor stopped and relays switched OFF";
+  }
 }
 
 void serviceMotor() {
