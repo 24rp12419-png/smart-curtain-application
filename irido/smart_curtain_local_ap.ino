@@ -31,6 +31,7 @@ uint8_t thresholdPercent = 50;
 uint32_t motorStartedAt = 0;
 uint32_t motorDuration = 0;
 uint8_t activeGroup = 0; // 0 stopped, 1 close, 2 open
+uint8_t manualStep = 0;
 uint32_t lastSensorAt = 0;
 uint32_t lowLightStartedAt = 0;
 uint8_t lastAutoAction = 0; // 0 none, 1 close already triggered, 2 open already triggered
@@ -103,7 +104,7 @@ String stateJson() {
   s += "\"relayAction\":\""; s += activeGroup == 1 ? "CLOSING" : (activeGroup == 2 ? "OPENING" : "STOPPED"); s += "\",";
   s += "\"relayCountdownSeconds\":"; s += activeGroup ? (remain + 999) / 1000 : 0; s += ",";
   s += "\"relayCountdownGroup\":\""; s += activeGroup == 1 ? "GROUP_1" : (activeGroup == 2 ? "GROUP_2" : "NONE"); s += "\",";
-  s += "\"manualStep\":0,";
+  s += "\"manualStep\":"; s += manualStep; s += ",";
   s += "\"openLimit\":null,\"closeLimit\":null,";
   s += "\"lastCommand\":\""; s += lastCommand; s += "\",";
   s += "\"lastDeviceError\":\""; s += lastError; s += "\",";
