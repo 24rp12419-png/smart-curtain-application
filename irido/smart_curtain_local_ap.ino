@@ -179,7 +179,7 @@ void handleCommand() {
     }
   }
   if (command == "STOP") {
-    stopMotor(true); autoEnabled = false; manualMode = false; lastAutoAction = 0; lowLightStartedAt = 0;
+    stopMotor(true); autoEnabled = false; manualMode = false; manualStep = 0; lastAutoAction = 0; lowLightStartedAt = 0;
     sendJson(200, String("{\"message\":\"Motor stopped\",\"state\":") + stateJson() + "}"); return;
   }
   if (recovery.needsDecision()) {
@@ -192,14 +192,24 @@ void handleCommand() {
     sendJson(409, "{\"error\":\"Previous movement was interrupted. Choose OPEN, CLOSE, or STOP first.\"}"); return;
   }
   if (command == "START") {
-    autoEnabled = true; manualMode = false; lastAutoAction = 0; lowLightStartedAt = 0; lastCommand = "START";
+    autoEnabled = true; manualMode = false; manualStep = 0; lastAutoAction = 0; lowLightStartedAt = 0; lastCommand = "START";
     sendJson(200, String("{\"message\":\"Automatic control enabled\",\"state\":") + stateJson() + "}"); return;
   }
   if (command == "DEPEND") {
-    autoEnabled = false; manualMode = true;
-    if (activeGroup == 0) startGroup(1, closeMs);
-    else stopMotor();
-    sendJson(200, String("{\"message\":\"Manual action accepted\",\"state\":") + stateJson() + "}"); return;
+    autoEnabled = false;
+    manualMode = true;
+    if (activeGroup != 0) {
+      const uint8_t stoppedGroup = activeGroup;
+      stopMotor();
+      manualStep = stoppedGroup == 1 ? 2 : 0;
+    } else if (manualStep == 0) {
+      startGroup(1, closeMs);
+      if (activeGroup == 1) manualStep = 1;
+    } else if (manualStep == 2) {
+      startGroup(2, openMs);
+      if (activeGroup == 2) manualStep = 3;
+    }
+    sendJson(200, String("{\"message\":\"Manual sequence updated\",\"state\":") + stateJson() + "}"); return;
   }
   sendJson(400, "{\"error\":\"Unknown command\"}");
 }
@@ -243,6 +253,7 @@ void serviceMotor() {
     allRelaysOff();
     if (finished == 1) recovery.completeClose();
     else recovery.completeOpen();
+    if (manualMode) manualStep = finished == 1 ? 2 : 0;
     lastCommand = finished == 1 ? "CLOSE_COMPLETED" : "OPEN_COMPLETED";
   }
 }
@@ -256,7 +267,7 @@ void servicePhysicalButtons() {
   }
   if (a == LOW && previousAutoButton == HIGH && millis() - debounceAutoAt > 40) {
     debounceAutoAt = millis(); autoEnabled = !autoEnabled; manualMode = false;
-    if (!autoEnabled) { stopMotor(); lastAutoAction = 0; lowLightStartedAt = 0; }
+    if (!autoEnabled) { stopMotor(); manualStep = 0; lastAutoAction = 0; lowLightStartedAt = 0; }
   }
   if (d == LOW && previousDependButton == HIGH && millis() - debounceDependAt > 40) {
     debounceDependAt = millis();
