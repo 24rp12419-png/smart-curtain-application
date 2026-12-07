@@ -12,6 +12,9 @@ const RWANDA_TIME_FORMATTER = new Intl.DateTimeFormat("en-GB", {
 });
 const STANDARD_FIELDS = new Set([
   "online",
+  "recoveryRequired",
+  "previousActivity",
+  "previousOperationNumber",
   "brightness",
   "brightnessPercent",
   "ldrRaw",
